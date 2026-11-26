@@ -5,13 +5,7 @@ import numpy as np
 import time
 
 # ==========================================
-# 1. PERFORMANCE SETTINGS
-# ==========================================
-
-cv2.setNumThreads(2)
-
-# ==========================================
-# 2. CAMERA SETUP
+# 1. CAMERA SETUP
 # ==========================================
 
 picam2 = Picamera2()
@@ -25,7 +19,7 @@ picam2.start()
 time.sleep(2)
 
 # ==========================================
-# 3. ARUCO DETECTOR SETUP
+# 2. ARUCO DETECTOR SETUP
 # ==========================================
 
 aruco = cv2.aruco
@@ -36,16 +30,15 @@ dictionary = aruco.getPredefinedDictionary(
 
 parameters = aruco.DetectorParameters()
 
-# Optimised detection parameters
+# Improved detection parameters
 parameters.adaptiveThreshWinSizeMin = 3
-parameters.adaptiveThreshWinSizeMax = 23
+parameters.adaptiveThreshWinSizeMax = 53
 parameters.adaptiveThreshWinSizeStep = 10
 
 parameters.minMarkerPerimeterRate = 0.02
 
-# Reduce corner refinement processing
 parameters.cornerRefinementMethod = (
-    aruco.CORNER_REFINE_NONE
+    aruco.CORNER_REFINE_SUBPIX
 )
 
 detector = aruco.ArucoDetector(
@@ -54,7 +47,7 @@ detector = aruco.ArucoDetector(
 )
 
 # ==========================================
-# 4. APPROXIMATE CAMERA PARAMETERS
+# 3. APPROXIMATE CAMERA PARAMETERS
 # ==========================================
 
 fx = 500
@@ -68,16 +61,18 @@ camera_matrix = np.array([
     [ 0,  0,  1]
 ], dtype=np.float64)
 
+# Assume zero lens distortion for now
 dist_coeffs = np.zeros((5, 1))
 
 # ==========================================
-# 5. MARKER CONFIGURATION
+# 4. MARKER SIZE
 # ==========================================
 
 marker_size = 0.10  # Assumed 10 cm
 
 half_size = marker_size / 2
 
+# 3D coordinates of marker corners
 object_points = np.array([
     [-half_size,  half_size, 0],
     [ half_size,  half_size, 0],
@@ -86,19 +81,15 @@ object_points = np.array([
 ], dtype=np.float32)
 
 # ==========================================
-# 6. 3D DETECTION
+# 5. 3D ARUCO DETECTION
 # ==========================================
 
-print("Optimised 3D ArUco Detection Started")
-
-frame_count = 0
-last_pose = None
-pose_update_interval = 2
+print("3D ArUco Detection Started")
 
 try:
-
     while True:
 
+        # Capture camera frame
         frame = picam2.capture_array()
 
         gray = cv2.cvtColor(
@@ -106,52 +97,40 @@ try:
             cv2.COLOR_RGB2GRAY
         )
 
-        # Detect markers
+        # Detect ArUco markers
         corners, ids, rejected = detector.detectMarkers(gray)
-
-        frame_count += 1
 
         if ids is not None:
 
-            # Find marker ID 0 only
+            aruco.drawDetectedMarkers(
+                frame,
+                corners,
+                ids
+            )
+
             for marker_id, corner in zip(ids.flatten(), corners):
 
-                if marker_id != 0:
-                    continue
-
+                # Get detected marker corners
                 image_points = corner.reshape(
                     4, 2
                 ).astype(np.float32)
 
-                # Calculate 3D pose every second frame
-                if frame_count % pose_update_interval == 0:
-
-                    success, rvec, tvec = cv2.solvePnP(
-                        object_points,
-                        image_points,
-                        camera_matrix,
-                        dist_coeffs
-                    )
-
-                    if success:
-                        last_pose = (rvec, tvec)
-
-                # Draw marker boundary
-                aruco.drawDetectedMarkers(
-                    frame,
-                    [corner]
+                # Estimate 3D pose
+                success, rvec, tvec = cv2.solvePnP(
+                    object_points,
+                    image_points,
+                    camera_matrix,
+                    dist_coeffs
                 )
 
-                # Display latest 3D position
-                if last_pose is not None:
-
-                    rvec, tvec = last_pose
+                if success:
 
                     x, y, z = tvec.flatten()
 
+                    # Display marker ID
                     cv2.putText(
                         frame,
-                        "ID: 0",
+                        f"ID: {marker_id}",
                         (10, 30),
                         cv2.FONT_HERSHEY_SIMPLEX,
                         0.6,
@@ -159,6 +138,7 @@ try:
                         2
                     )
 
+                    # Display XYZ position
                     cv2.putText(
                         frame,
                         f"X: {x:.2f} m",
@@ -199,16 +179,13 @@ try:
                         marker_size * 0.5
                     )
 
-        else:
-            # Clear old position when marker disappears
-            last_pose = None
-
-        # Display camera
+        # Display camera feed
         cv2.imshow(
-            "Optimised 3D ArUco Detection",
+            "3D ArUco Detection",
             frame
         )
 
+        # Press Q to exit
         if cv2.waitKey(1) & 0xFF == ord('q'):
             break
 
